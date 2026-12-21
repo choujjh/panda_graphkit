@@ -1654,14 +1654,15 @@ class Attr(_AttributeAccessMixin):
     def _get_value(self, plug: om2.MPlug):
         """Read a plug recursively using API mappings or cmds.getAttr fallback.
 
-        Arrays visit logical indices 0..numElements()-1, rather than existing
-        sparse indices. Compounds return tuples before value casting."""
+        Arrays return a list of values at existing logical indices.
+        Compounds return tuples before value casting."""
 
         # try:
         return_value = None
         if plug.isArray:
             plug_list = [
-                plug.elementByLogicalIndex(i) for i in range(plug.numElements())
+                plug.elementByLogicalIndex(i)
+                for i in plug.getExistingArrayAttributeIndices()
             ]
             return_value = [self._get_value(x) for x in plug_list]
         elif plug.isCompound:
