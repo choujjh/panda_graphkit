@@ -56,17 +56,37 @@ class _OMUtils:
 
     @classmethod
     def get_child_plug(cls, plug: om2.MPlug, attr: str):
-        """Return a named immediate child MPlug, or None when absent.
+        """Resolve a descendant by long or short name, or return None.
 
-        Pass attr=None to return a dictionary mapping child names to plugs."""
+        Pass attr=None to return a dictionary of immediate children."""
         if attr is None:
             children = (plug.child(index) for index in range(plug.numChildren()))
             return {child.name().rsplit(".", 1)[1]: child for child in children}
-        for index in range(plug.numChildren()):
-            child = plug.child(index)
-            if child.name().rsplit(".", 1)[1] == attr:
-                return child
-        return None
+
+        node = om2.MFnDependencyNode(plug.node())
+        if not node.hasAttribute(attr):
+            return None
+
+        child = node.attribute(attr)
+        parent = plug.attribute()
+        path = []
+        while child != parent:
+            definition = om2.MFnAttribute(child)
+            # An intermediate array needs an explicit logical index.
+            if path and definition.array:
+                return None
+            path.append(child)
+            child = definition.parent
+            if child.isNull():
+                return None
+
+        if not path:
+            return None
+
+        # Descend from the original plug to retain enclosing array indices.
+        for part in reversed(path):
+            plug = plug.child(part)
+        return plug
 
     @classmethod
     def get_plug(
