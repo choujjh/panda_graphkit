@@ -517,6 +517,7 @@ class Node(_AttributeAccessMixin):
                 return
         self.__dep_node = _OMUtils.get_dep_node(node)
         self._handle = om2.MObjectHandle(self.__dep_node.object())
+        self._node_hash = self._handle.hashCode()
         self.__attr_cache = {}
         self.__full_attr_list = None
 
@@ -987,16 +988,12 @@ class Node(_AttributeAccessMixin):
         return self.__attr_cache[attr]
 
     def __eq__(self, other):
-        """Return whether other is a Node with the same current string name."""
-        if isinstance(other, Node):
-            if str(self) == str(other):
-                return True
-
-        return False
+        """Compare Maya object identity independently of the current DAG path."""
+        return isinstance(other, Node) and self._handle == other._handle
 
     def __hash__(self):
-        """Return an integer hash of the current unique name; renaming changes it."""
-        return hash(self.full_name)
+        """Return the Maya object hash captured when this wrapper was created."""
+        return self._node_hash
 
 
 class Container(Node):
@@ -1327,6 +1324,7 @@ class Attr(_AttributeAccessMixin):
         if node is not None:
             self.node = wrap_node(node)
 
+        self._attr_hash = None
         self._plug = _OMUtils.get_plug(None, attr)
         if self._plug is None:
             cmds.error(f'{attr} attribute"s plug not found')
@@ -1342,8 +1340,10 @@ class Attr(_AttributeAccessMixin):
 
     @plug.setter
     def plug(self, plug):
-        """Replace the cached plug after validating its owning node."""
+        """Allow retargeting only before this wrapper has been hashed."""
         self.node._require_valid()
+        if self._attr_hash is not None and not self._same_plug(plug):
+            raise ValueError("Cannot change the plug of a hashed Attr")
         self._plug = plug
 
     @property
@@ -1660,14 +1660,32 @@ class Attr(_AttributeAccessMixin):
         return return_value
 
     def __eq__(self, other):
-        """Return whether other is an Attr with the same node-qualified name."""
-        if isinstance(other, Attr):
-            return str(self) == str(other)
-        return False
+        """Compare the underlying Maya plugs independently of their names."""
+        return isinstance(other, Attr) and self._same_plug(other._plug)
+
+    def _same_plug(self, plug):
+        # MPlug equality alone can ignore indices on enclosing compounds.
+        return self._plug == plug and self._indices(self._plug) == self._indices(plug)
+
+    @staticmethod
+    def _indices(plug):
+        indices = []
+        while plug.isElement or plug.isChild:
+            if plug.isElement:
+                indices.append(plug.logicalIndex())
+                plug = plug.array()
+            else:
+                plug = plug.parent()
+        return tuple(indices)
 
     def __hash__(self):
-        """Return an integer hash of the current node-qualified name."""
-        return hash(str(self))
+        """Hash the owning node, attribute definition and enclosing array indices."""
+        if self._attr_hash is None:
+            plug = self.plug
+            node_id = om2.MObjectHandle(plug.node()).hashCode()
+            attr_id = om2.MObjectHandle(plug.attribute()).hashCode()
+            self._attr_hash = hash((node_id, attr_id, self._indices(plug)))
+        return self._attr_hash
 
     # Operator overloads connections and disconnections as well as get item
     def __str__(self):
@@ -1709,6 +1727,8 @@ class Attr(_AttributeAccessMixin):
                 return attr_cache[full_attr_name]
 
             plug = _OMUtils.get_plug(self.plug, attr)
+            if plug is None:
+                raise AttributeError(attr)
             return Attr(plug, self.node)
         except AttributeError:
             error_str = (
