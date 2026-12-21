@@ -3,6 +3,7 @@
 from .node_wrapper import (
     Node,
     Container,
+    Transform,
     Attr,
     Matrix,
     Vector,
@@ -35,6 +36,7 @@ __all__ = [
     "kwargs_to_dict",
     "Node",
     "Container",
+    "Transform",
     "Attr",
     "Matrix",
     "Vector",

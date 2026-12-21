@@ -24,6 +24,7 @@ __all__ = (
     "CLAMP",
     "TRANSLATE_MATRIX",
     "MATRIX_TO_TRANSLATE",
+    "INVERSE_MATRIX",
     "ADD",
     "SUM",
     "SUBTRACT",
@@ -201,4 +202,10 @@ TRANSLATE_MATRIX = Operation(
 MATRIX_TO_TRANSLATE = Operation(
     name="matrixToTranslate",
     signatures=sig_math.M_O_V_SIG,
+)
+
+
+INVERSE_MATRIX = Operation(
+    name="inverseMatrix",
+    signatures=sig_math.M_O_M_SIG,
 )

@@ -23,8 +23,6 @@ from ...graph.signatures import NUVV_O_V_SIG
 from ...maya import (
     create_node,
     wrap_node,
-    node_exists,
-    delete_node,
     Node as MNode,
     Attr as MAttr,
 )
@@ -37,8 +35,10 @@ class MayaBackend(Backend):
     _type_mapping = {
         "matrix": MATRIX4,
         "double3": VECTOR3,
+        "float3": VECTOR3,
         "double2": VECTOR2,
         "double": FLOAT,
+        "float": FLOAT,
         "doubleLinear": FLOAT,
         "doubleAngle": FLOAT,
         "long": INT,
@@ -86,7 +86,7 @@ class MayaBackend(Backend):
             if hasattr(attribute, "value"):
                 filtered_attributes.append(attribute.value)
 
-        if not node_exists(node):
+        if not cmds.objExists(node):
             raise RuntimeError(f"Node {node} does not exist")
         attr = wrap_node(node)
         try:
@@ -147,7 +147,7 @@ class MayaBackend(Backend):
                         node_map.mapped_node_type, node.name, **node_map.node_init
                     )
                     if maya_node.type_ == "unknown":
-                        delete_node(maya_node)
+                        cmds.delete(str(maya_node))
                         continue
                     node_dict[node.name] = {"node": maya_node, "map": node_map}
                     break

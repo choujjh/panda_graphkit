@@ -17,6 +17,7 @@ __all__ = [
     "CLAMP",
     "TRANSLATE_MATRIX",
     "MATRIX_TO_TRANSLATE",
+    "INVERSE_MATRIX",
     "ADD",
     "SUM",
     "SUBTRACT",
@@ -474,6 +475,20 @@ POWER = OperationMap(
         ),
     ],
 )
+
+INVERSE_MATRIX = OperationMap(
+    operation=ops_math.INVERSE_MATRIX,
+    node_maps=[
+        NodeMap(
+            operation_name=ops_math.INVERSE_MATRIX.name,
+            signature=sig_math.M_O_M_SIG,
+            mapped_node_type="inverseMatrix",
+            input_attributes=("inputMatrix",),
+            output_attributes=("outputMatrix",),
+        ),
+    ],
+)
+
 MATRIX = OperationMap(
     operation=ops_math.MATRIX,
     node_maps=[

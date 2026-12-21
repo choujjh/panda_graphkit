@@ -24,6 +24,7 @@ from .math import (
     V_O_V_SIG,
     V_O_M_SIG,
     M_O_V_SIG,
+    M_O_M_SIG,
 )
 
 __all__ = [
@@ -50,4 +51,5 @@ __all__ = [
     "V_O_V_SIG",
     "V_O_M_SIG",
     "M_O_V_SIG",
+    "M_O_M_SIG",
 ]

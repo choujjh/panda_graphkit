@@ -34,6 +34,9 @@ def build_expression(
         name: Name used for the generated expression network.
         backend: Backend used for type resolution and graph construction.
         inputs: Named constants, backend nodes, or live backend attributes.
+            Three-item lists/tuples of numeric values or scalar attributes are
+            assembled as live vector inputs. Assigning to these vector names
+            rebinds the variable; it does not write to their source components.
             Attribute names read their bound attribute in expressions and connect
             into it when assigned. Constants and unbound names are local variables.
 

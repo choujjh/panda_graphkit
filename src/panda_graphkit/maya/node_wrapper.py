@@ -421,9 +421,10 @@ class AttrTypes(Enum):
 
     bool = {"attributeType": "bool"}
     compound = {"attributeType": "compound"}
+    doubleAngle = {"attributeType": "doubleAngle"}
+    double = {"attributeType": "double"}
     double2 = {"attributeType": "double2"}
     double3 = {"attributeType": "double3"}
-    double = {"attributeType": "double"}
     enum = {"attributeType": "enum"}
     long = {"attributeType": "long"}
     matrix = {"dataType": "matrix"}
@@ -479,7 +480,28 @@ def double3_children(
     return child_dict
 
 
-class Node:
+class _AttributeAccessMixin:
+    """Route public dot access through a wrapper's item access methods."""
+
+    def __getattr__(self, name):
+        """Resolve missing public Python names through attribute indexing."""
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return self[name]
+
+    def __setattr__(self, name, value):
+        """Preserve Python fields/properties; otherwise set a Maya attribute."""
+        if (
+            name.startswith("_")
+            or name in vars(self)
+            or any(name in vars(cls) for cls in type(self).__mro__)
+        ):
+            object.__setattr__(self, name, value)
+        else:
+            self[name] = value
+
+
+class Node(_AttributeAccessMixin):
     """Wrap a dependency node with cached Attr access and scene helpers.
 
     Indexing and dot access retrieve Attr wrappers; assignment sets their values.
@@ -928,29 +950,6 @@ class Node:
             attr.set_keyable(not hide)
 
     # operator overloads
-    def __getattr__(self, name):
-        """Resolve missing public Python names through attribute indexing."""
-        if name.startswith("_"):
-            raise AttributeError(name)
-        return self[name]
-
-    def __setattr__(self, name, value):
-        """Preserve Python fields/properties; otherwise set a Maya attribute."""
-        if name.startswith("_"):
-            object.__setattr__(self, name, value)
-            return
-
-        for cls in type(self).__mro__:
-            if name in vars(cls):
-                object.__setattr__(self, name, value)
-                return
-
-        if name in vars(self):
-            object.__setattr__(self, name, value)
-            return
-
-        self[name] = value
-
     def __getitem__(self, attr: str):
         """Return the cached Attr for attr, resolving and caching it if necessary.
 
@@ -973,7 +972,7 @@ class Node:
         """Set attribute attr to new_value through Attr.set()."""
         attr = self.__getitem__(attr)
         attr.set(new_value)
-        
+
     def __str__(self):
         """Return the current unique node name."""
         return self.full_name
@@ -1260,7 +1259,7 @@ class Transform(Node):
         if scale[0] * scale[1] * scale[2] < 0:
             shapes = [
                 wrap_node(x)
-                for x in cmds.listRelatives(str(self), shapes=True, fullPath=True)
+                for x in cmds.listRelatives(str(self), shapes=True, fullPath=True) or []
             ]
             for x in shapes:
                 if x.type_ == "nurbsSurface":
@@ -1294,7 +1293,7 @@ class Transform(Node):
         return [self[attr] for attr in transform_attrs if self[attr].is_locked()]
 
 
-class Attr:
+class Attr(_AttributeAccessMixin):
     """Wrap an MPlug with value access, connections, and compound/array traversal.
 
     node is a Node wrapper and plug is an MPlug. name includes the node;
@@ -1322,7 +1321,8 @@ class Attr:
 
     def __init__(self, attr: Union[om2.MPlug, str], node: Node = None):
         """Resolve attr (MPlug or node-qualified path) and its optional Node wrapper."""
-        self.node = None
+        # Establish the Python field before dot assignment can target Maya children.
+        object.__setattr__(self, "node", None)
         self._enum_names = None
         if node is not None:
             self.node = wrap_node(node)

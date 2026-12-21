@@ -9,6 +9,7 @@ numeric return types based on input argument types.
 from . import ast
 from ..core import STRING, FLOAT, INT, check_signature
 from ..backend import base
+from ..operations import VECTOR
 
 
 class Analyzer:
@@ -37,26 +38,53 @@ class Analyzer:
         self.input_bindings = dict(self.variables)
 
     def _initialize_variables(self) -> None:
-        """Initalize Variable map"""
+        """Normalize external values into typed input expressions."""
         for key, value in self.backend_variables.items():
-            ref = self.backend.resolve_reference(value)
-            if ref is value:
-                self.variables[key] = ast.Literal(value)
-            else:
-                node = ast.Identifier(ref[0])
-                attrs = [
-                    ast.Literal(int(x))
-                    if isinstance(x, int) or str(x).isdigit()
-                    else ast.Identifier(x)
-                    for x in ref[1:]
-                ]
-                self.variables[key] = ast.AttributeAccess(node=node, attributes=attrs)
-                if attrs:
-                    self.variables[key].type_ = self.backend.resolve_attribute_type(
-                        node, attrs
+            self.variables[key] = self._input_to_ast(value, key)
+
+    def _input_to_ast(self, value, name: str) -> ast.ASTNode:
+        """Preserve live references and assemble three scalar inputs as a vector."""
+        ref = self.backend.resolve_reference(value)
+        if ref is not value:
+            node = ast.Identifier(ref[0])
+            attrs = [
+                ast.Literal(int(x))
+                if isinstance(x, int) or str(x).isdigit()
+                else ast.Identifier(x)
+                for x in ref[1:]
+            ]
+            result = ast.AttributeAccess(node=node, attributes=attrs)
+            if attrs:
+                result.type_ = self.backend.resolve_attribute_type(node, attrs)
+            return result
+
+        if isinstance(value, (list, tuple)):
+            if len(value) != 3:
+                raise TypeError(
+                    f"Vector input {name!r} requires exactly three scalar components"
+                )
+            components = []
+            for index, component in enumerate(value):
+                component_name = f"{name}[{index}]"
+                if isinstance(component, (list, tuple, str, bool)):
+                    raise TypeError(
+                        f"Vector component {component_name!r} must be numeric or a scalar attribute"
                     )
-            if isinstance(self.variables[key], ast.Literal):
-                self.analyze_literal(self.variables[key])
+                argument = self._input_to_ast(component, component_name)
+                if argument.type_ not in (FLOAT, INT):
+                    raise TypeError(
+                        f"Vector component {component_name!r} must be numeric or a scalar attribute"
+                    )
+                components.append(argument)
+            result = ast.FunctionCall(
+                function=ast.Identifier(VECTOR.name), arguments=components
+            )
+            self._resolve_function_call(result)
+            return result
+
+        result = ast.Literal(value)
+        self.analyze_literal(result)
+        return result
 
     def analyze(self, node):
         """Analyze an AST node and assign type information.
@@ -197,6 +225,10 @@ class Analyzer:
         for argument in node.arguments:
             self.analyze(argument)
 
+        return self._resolve_function_call(node)
+
+    def _resolve_function_call(self, node: ast.FunctionCall):
+        """Resolve a call whose arguments already have validated types."""
         if isinstance(node.function, ast.Identifier):
             operation_ = self.backend.resolve_operation(node.function.name)
         else:

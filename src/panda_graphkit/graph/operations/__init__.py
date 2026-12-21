@@ -24,6 +24,7 @@ from .math import (
     NORMALIZE,
     TRANSLATE_MATRIX,
     MATRIX_TO_TRANSLATE,
+    INVERSE_MATRIX,
 )
 
 __all__ = [
@@ -50,4 +51,5 @@ __all__ = [
     "NORMALIZE",
     "TRANSLATE_MATRIX",
     "MATRIX_TO_TRANSLATE",
+    "INVERSE_MATRIX",
 ]

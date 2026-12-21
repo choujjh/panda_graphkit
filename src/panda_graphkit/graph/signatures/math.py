@@ -39,6 +39,7 @@ __all__ = [
     "V_O_V_SIG",
     "V_O_M_SIG",
     "M_O_V_SIG",
+    "M_O_M_SIG",
 ]
 
 
@@ -195,4 +196,9 @@ V_O_M_SIG = Signature(
 
 M_O_V_SIG = Signature(
     inputs=Parameter("value", MATRIX4), outputs=Parameter("output", VECTOR)
+)
+
+
+M_O_M_SIG = Signature(
+    inputs=Parameter("value", MATRIX4), outputs=Parameter("output", MATRIX4)
 )

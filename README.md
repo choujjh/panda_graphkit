@@ -118,6 +118,10 @@ Expressions support arithmetic and vector operations:
 | `point_mult(matrix, point)` | Position transformed with translation |
 | `vector_mult(matrix, vector)` | Direction transformed without translation |
 | `normalize(vector)` | Unit direction; zero-length behavior depends on the backend |
+| `inverseMatrix(matrix)` | Inverse of a 4×4 matrix |
 
 `matrix * vector` also transforms a point. Dot and cross products do not
 normalize their inputs.
+
+`inverseMatrix(matrix)` uses Maya's `inverseMatrix` node and requires the
+`matrixNodes` plug-in to be loaded (`maya.cmds.loadPlugin("matrixNodes")`).

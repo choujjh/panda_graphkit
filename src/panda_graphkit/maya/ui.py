@@ -26,6 +26,8 @@ class PandaUIBaseClass(QtWidgets.QDialog):
         super().__init__(maya_main_window() if parent is None else parent)
         self.setObjectName(name)
         self.setWindowTitle(name)
+        self.setWindowFlag(QtCore.Qt.WindowMinimizeButtonHint, True)
+        self.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
         if width is not None and height is not None:
             self.resize(width, height)
         # Script Jobs
@@ -176,7 +178,6 @@ class PaletteGridWidget(QtWidgets.QWidget):
         return item.row() * self.columns + item.column()
 
 
-
 class PaletteCellWidget(QtWidgets.QWidget):
     """Color square that opens a palette popup. Selection is a color index."""
 
@@ -230,10 +231,15 @@ class PaletteCellWidget(QtWidgets.QWidget):
         position = self.button.mapToGlobal(QtCore.QPoint(0, self.button.height()))
         screen = QtWidgets.QApplication.desktop().availableGeometry(self.button)
         if position.y() + self.popup.height() > screen.bottom() + 1:
-            position.setY(self.button.mapToGlobal(QtCore.QPoint(0, 0)).y()
-                          - self.popup.height())
-        position.setX(max(screen.left(), min(position.x(),
-                          screen.right() + 1 - self.popup.width())))
+            position.setY(
+                self.button.mapToGlobal(QtCore.QPoint(0, 0)).y() - self.popup.height()
+            )
+        position.setX(
+            max(
+                screen.left(),
+                min(position.x(), screen.right() + 1 - self.popup.width()),
+            )
+        )
         position.setY(max(screen.top(), position.y()))
         self.popup.move(position)
         self.popup.show()

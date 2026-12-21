@@ -179,6 +179,7 @@ class Backend(ABC):
         ops_math.CLAMP,
         ops_math.TRANSLATE_MATRIX,
         ops_math.MATRIX_TO_TRANSLATE,
+        ops_math.INVERSE_MATRIX,
         ops_math.ADD,
         ops_math.SUM,
         ops_math.SUBTRACT,

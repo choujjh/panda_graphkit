@@ -36,7 +36,9 @@ class Compiler:
     def bind_inputs(self, input_bindings: dict[str, ast.ASTNode], prefix: str):
         """Convert analyzed input AST nodes into graph output ports."""
         for name, input_ast in input_bindings.items():
-            if not isinstance(input_ast, (ast.Literal, ast.AttributeAccess)):
+            if not isinstance(
+                input_ast, (ast.Literal, ast.AttributeAccess, ast.FunctionCall)
+            ):
                 continue
             if input_ast.type_ is None:
                 continue
