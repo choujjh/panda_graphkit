@@ -55,35 +55,29 @@ The separation between expression parsing, typed graphs, and backend integration
 
 All locations in this section refer to `src/panda_graphkit/maya/node_wrapper.py`.
 
-### P1 — Recursive value access sometimes targets the parent
+### ~~P1 — Recursive value access sometimes targets the parent~~
 
-- Locations: `_set_value():1586` and `_get_value():1634`.
-- These functions accept a child plug, but still use `self.type_`, `self` lock state, and `str(self)` for command-based access and casting. Nested string, matrix, or enum access can therefore target the wrong plug.
-- Extract plug-based readers and writers whose behavior depends entirely on the supplied plug.
+Resolved. Recursive reads and writes use the current plug for command paths, types, enum labels, and locks. Maya 2024 checks passed for compound array elements containing strings, enums, and matrices, including lock restoration after an invalid label.
 
 ### ~~P1 — Hashes change on rename~~
 
 Resolved. `Node` and `Attr` now keep stable hashes across renames. Maya tests passed for separate wrappers, dictionary lookups, set membership, and compound array indices.
 
-### P1 — Sparse array reads use incorrect indices
+### ~~P1 — Reading a sparse array can silently return incorrect values~~
 
-- Location: `_get_value():1643`.
-- Reads logical indices `0..numElements()-1`; an array with indices `[3, 10]` is read at `[0, 1]` instead.
-- `__iter__()` already uses existing indices. Consolidate traversal and explicitly define whether `.value` preserves indices.
+Resolved in `21dfda8`. `Attr._get_value()` now uses `getExistingArrayAttributeIndices()` to read only existing elements. `.value` still returns a list in logical index order. Use `get_indicies()` for the indices themselves.
 
-### P2 — Shortened paths to nested compound attributes
+Maya 2024 checks passed for an empty array, indices `[3, 7, 15]` populated out of order, and indices `[3, 15]` after removing the middle element.
 
-- Location: `_OMUtils.get_child_plug()` in `src/panda_graphkit/maya/node_wrapper.py`.
-- Searching only immediate children forces callers to write `node.attr.double3Attr.doubleAttr` even when `node.attr.doubleAttr` identifies the same descendant.
-- Proposed fix (pending validation): Resolve the long or short name with `MFnDependencyNode.attribute()`. Walk the attribute definition's parents back to the supplied compound, then follow that path in reverse using `MPlug.child()` on the original plug. This preserves any array indices already selected by the caller.
-- Return `None` for missing names, the compound itself, unrelated attributes, or paths that skip an unindexed array. Keep `attr=None` limited to listing immediate children.
-- Verify that full, shortened, and short-name paths resolve to the same plug. Repeat on two different logical array indices and check that the resulting plugs remain distinct.
+### ~~P2 — Shortened paths to nested compound attributes~~
 
-### P2 — Temporary unlocking is not exception-safe
+Resolved. `_OMUtils.get_child_plug()` now resolves `node.attr.doubleAttr` and `node.attr.double3Attr.doubleAttr` to the same plug. Maya 2024 checks passed for short names, nested compounds, sibling isolation, and independent array indices.
 
-- Locations: `connect():1432`, `disconnect():1449`, and `_set_value():1586`.
-- Locks are restored only on success. Failed connections or invalid writes can leave attributes unlocked.
-- Use a shared context manager with `try/finally`. Likewise, `Container.__exit__()` should restore prior lock state rather than always locking the container.
+### ~~P2 — Temporary unlocking is not exception-safe~~
+
+Resolved. `connect()`, `disconnect()`, `_set_value()`, and `freeze_transforms()` use `_temporarily_unlocked()` to restore plug locks even when an operation fails. Nested `Container` contexts restore both `lock` and `lockUnpublished` to their values on entry.
+
+Maya 2024 standalone checks passed for partial unlock failures, exceptions during operations, and all four container lock combinations.
 
 ### P2 — Attribute caches lack invalidation for attribute changes
 
@@ -127,11 +121,11 @@ All locations in this section refer to `src/panda_graphkit/maya/ui.py`.
 - Constructs an `AttributeWidget` without parenting, storing, or inserting it, then refreshes from existing Maya indices. There is no retained pending-row state despite the method's description.
 - Either explicitly create the Maya element or retain a pending editor until its first write. Validate exact element-materialization behavior in Maya.
 
-### P2 — The delete button crashes on an empty array
+### ~~P2 — Clicking Delete on an empty array raises `IndexError`~~
 
-- Location: `_delete_from_array():489`.
-- Indexes `get_indicies()[-1]` without checking for an empty list.
-- Guard the action and disable the button when there are no elements. The `IndexError` was reproduced with an isolated method check.
+Resolved. `AttributeWidget` disables Delete when the array is empty. `_delete_from_array()` checks for existing indices before selecting the last element.
+
+Maya 2024 checks passed for an initially empty array, deletion at sparse indices, repeated deletion after the last element, and re-enabling Delete on refresh after adding an element.
 
 ### P2 — Stored connection state never resets
 
@@ -162,7 +156,7 @@ All locations in this section refer to `src/panda_graphkit/maya/ui.py`.
 
 1. Fix shared constant mutation, dangling variable references, and connection invariants.
 2. Resolve backend imports and restore a functional mock backend.
-3. Fix plug-local value access, stable identity, sparse-array traversal, and exception-safe locks.
+3. Fix plug-local value access, stable identity, and exception-safe locks.
 4. Repair UI row ownership and array actions.
 5. Consolidate factories, cache policies, enum parsing, and subscription lifecycle.
 

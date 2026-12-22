@@ -7,8 +7,20 @@ from typing import Union
 from . import apiundo
 import re as re
 from collections import deque
+from contextlib import ExitStack, contextmanager
 import math
 from enum import Enum
+
+
+@contextmanager
+def _temporarily_unlocked(*names: str):
+    """Restore each changed plug even if a later unlock or the operation fails."""
+    with ExitStack() as stack:
+        for name in names:
+            if cmds.getAttr(name, lock=True):
+                cmds.setAttr(name, lock=False)
+                stack.callback(cmds.setAttr, name, lock=True)
+        yield
 
 
 class _OMUtils:
@@ -1022,6 +1034,7 @@ class Container(Node):
     def __init__(self, node):
         """Initialize a container wrapper from the same node inputs as Node."""
         super(Container, self).__init__(node)
+        self._lock_stack = []
 
     def get_nodes(self):
         """Return members as generic Node wrappers, or None for an empty query result."""
@@ -1067,13 +1080,27 @@ class Container(Node):
             cmds.lockNode(str(container), lock=False, lockUnpublished=False)
 
     def __enter__(self):
-        """Unlock this container and return it for a with block."""
-        self.unlock()
+        """Temporarily unlock the container, preserving both flags per nesting level."""
+        name = str(self)
+        state = (
+            cmds.lockNode(name, query=True, lock=True)[0],
+            cmds.lockNode(name, query=True, lockUnpublished=True)[0],
+        )
+        self._lock_stack.append(state)
+        try:
+            self.unlock()
+        except BaseException:
+            self._restore_lock_state()
+            raise
         return self
 
+    def _restore_lock_state(self):
+        locked, unpublished = self._lock_stack.pop()
+        cmds.lockNode(str(self), lock=locked, lockUnpublished=unpublished)
+
     def __exit__(self, exception_type, exception_value, traceback):
-        """Lock this container on leaving a with block, including on exceptions."""
-        self.lock()
+        """Restore the lock flags from entry, including on exceptions."""
+        self._restore_lock_state()
 
     def add_nodes(
         self,
@@ -1264,33 +1291,25 @@ class Transform(Node):
         """Apply cmds.makeIdentity while temporarily unlocking common attributes.
 
         For negative scale, also adjust mesh normals or NURBS surface direction
-        and reset opposite. Restore original attribute locks on success."""
-        transform_locked_attrs = self.get_transform_locked_attrs()
+        and reset opposite. Restore original attribute locks on exit."""
+        locked = self.get_transform_locked_attrs()
+        with _temporarily_unlocked(*(attr.name for attr in locked)):
+            scale = self["scale"].value
 
-        for locked_attrs in transform_locked_attrs:
-            locked_attrs.set_locked(False)
-        scale = self["scale"].value
+            cmds.makeIdentity(str(self), apply=True)
 
-        cmds.makeIdentity(str(self), apply=True)
-
-        if scale[0] * scale[1] * scale[2] < 0:
-            shapes = [
-                wrap_node(x)
-                for x in cmds.listRelatives(str(self), shapes=True, fullPath=True) or []
-            ]
-            for x in shapes:
-                if x.type_ == "nurbsSurface":
-                    cmds.reverseSurface(str(x))
-                    x["opposite"] = False
-                elif x.type_ == "mesh":
-                    cmds.polyNormal(str(x), normalMode=0, constructionHistory=False)
-                    x["opposite"] = False
-
-        for locked_attrs in transform_locked_attrs:
-            locked_attrs.set_locked(True)
-
-        # self["rotatePivot"] = [0.0, 0.0, 0.0]
-        # self["scalePivot"] = [0.0, 0.0, 0.0]
+            if scale[0] * scale[1] * scale[2] < 0:
+                shapes = [
+                    wrap_node(x)
+                    for x in cmds.listRelatives(str(self), shapes=True, fullPath=True) or []
+                ]
+                for x in shapes:
+                    if x.type_ == "nurbsSurface":
+                        cmds.reverseSurface(str(x))
+                        x["opposite"] = False
+                    elif x.type_ == "mesh":
+                        cmds.polyNormal(str(x), normalMode=0, constructionHistory=False)
+                        x["opposite"] = False
 
     def get_transform_locked_attrs(self):
         """Return locked translation, rotation, scale, and visibility Attr wrappers."""
@@ -1369,7 +1388,7 @@ class Attr(_AttributeAccessMixin):
     @property
     def name(self):
         """Return the node unique name followed by the attribute path."""
-        return f"{self.node.full_name}.{self.attr_name}"
+        return self._plug_name(self.plug)
 
     @property
     def attr_name(self):
@@ -1452,19 +1471,9 @@ class Attr(_AttributeAccessMixin):
     def connect(self, attr: Attr):
         """Connect this source Attr to destination attr and register undo/redo.
 
-        Temporarily unlock plugs and restore their locks on success. The helper
-        falls back to a forced cmds connection on RuntimeError."""
-        src_locked = self.is_locked()
-        dest_locked = attr.is_locked()
-        if src_locked:
-            self.set_locked(False)
-        if dest_locked:
-            attr.set_locked(False)
-        _OMUtils.connect_plugs(self.plug, attr.plug)
-        if src_locked:
-            self.set_locked(True)
-        if dest_locked:
-            attr.set_locked(True)
+        Restore both plug locks even when the connection fails."""
+        with _temporarily_unlocked(self.name, attr.name):
+            _OMUtils.connect_plugs(self.plug, attr.plug)
 
     def disconnect(
         self, children: bool = False, as_src: bool = False, as_dest: bool = True
@@ -1506,15 +1515,11 @@ class Attr(_AttributeAccessMixin):
         if connection_pairs == []:
             cmds.warning(f"nothing to disconnect from {str(self.plug)}")
             return
-        locked = self.is_locked()
-        if locked:
-            self.set_locked(False)
-        redo(connection_pairs)
-        apiundo.commit(
-            redo=lambda: redo(connection_pairs), undo=lambda: undo(connection_pairs)
-        )
-        if locked:
-            self.set_locked(True)
+        with _temporarily_unlocked(self.name):
+            redo(connection_pairs)
+            apiundo.commit(
+                redo=lambda: redo(connection_pairs), undo=lambda: undo(connection_pairs)
+            )
 
     def has_src_connection(self):
         """Return whether this attribute has an incoming source connection."""
@@ -1607,12 +1612,17 @@ class Attr(_AttributeAccessMixin):
         """Recursively write array elements and compound children.
 
         Short array inputs leave trailing elements intact. Compound length
-        mismatches raise ValueError. Restore this Attr lock on success; mapped
-        angle writes interpret degrees."""
-        attr_type = self.type_
-        locked = self.is_locked()
-        if locked:
-            self.set_locked(False)
+        mismatches raise ValueError. Restore each plug's lock even on failure.
+        """
+        name = self._plug_name(plug)
+        with _temporarily_unlocked(name):
+            self._write_unlocked(plug, name, value)
+
+    def _plug_name(self, plug):
+        """Keep the full DAG path and the current plug's child and index path."""
+        return f"{self.node.full_name}.{str(plug).split('.', 1)[1]}"
+
+    def _write_unlocked(self, plug, name, value):
         if plug.isArray:
             for index in range(len(value)):
                 curr_plug = plug.elementByLogicalIndex(index)
@@ -1624,14 +1634,21 @@ class Attr(_AttributeAccessMixin):
             for index in range(num_plug_element_list):
                 curr_plug = plug.child(index)
                 self._set_value(curr_plug, value[index])
-        elif attr_type == "string":
-            cmds.setAttr(str(self), value, type="string")
+        else:
+            self._write_leaf(plug, name, value)
+
+    def _write_leaf(self, plug, name, value):
+        attr_type = cmds.getAttr(name, type=True)
+        if attr_type == "string":
+            cmds.setAttr(name, value, type="string")
         elif attr_type == "matrix":
-            cmds.setAttr(str(self), value, type="matrix")
+            cmds.setAttr(name, value, type="matrix")
         elif attr_type == "enum":
             if isinstance(value, str):
                 enum_value = 0
-                for enum_name in self.enum_names:
+                attribute = om2.MFnAttribute(plug.attribute()).name
+                labels = cmds.attributeQuery(attribute, node=self.node.full_name, listEnum=True)
+                for enum_name in labels[0].split(":"):
                     label, separator, explicit_value = enum_name.partition("=")
                     if separator:
                         enum_value = int(explicit_value)
@@ -1640,45 +1657,36 @@ class Attr(_AttributeAccessMixin):
                         break
                     enum_value += 1
                 else:
-                    raise ValueError(f"{value!r} is not an enum label for {self}")
-            cmds.setAttr(str(self), value)
+                    raise ValueError(f"{value!r} is not an enum label for {name}")
+            cmds.setAttr(name, value)
 
-        elif self._plug_attr_type(plug) in self.__attr_data_map.keys():
-            self.__attr_data_map[self._plug_attr_type(plug)]["set"](plug, value)
         else:
-            cmds.setAttr(str(self), value)
-
-        if locked:
-            self.set_locked(True)
+            mapping = self.__attr_data_map.get(self._plug_attr_type(plug))
+            if mapping:
+                mapping["set"](plug, value)
+            else:
+                cmds.setAttr(name, value)
 
     def _get_value(self, plug: om2.MPlug):
-        """Read a plug recursively using API mappings or cmds.getAttr fallback.
-
-        Arrays return a list of values at existing logical indices.
-        Compounds return tuples before value casting."""
-
-        # try:
-        return_value = None
+        """Read existing array indices in order and cast each child independently."""
         if plug.isArray:
-            plug_list = [
-                plug.elementByLogicalIndex(i)
+            return [
+                self._get_value(plug.elementByLogicalIndex(i))
                 for i in plug.getExistingArrayAttributeIndices()
             ]
-            return_value = [self._get_value(x) for x in plug_list]
-        elif plug.isCompound:
-            plug_list = [plug.child(i) for i in range(plug.numChildren())]
-            return_value = tuple([self._get_value(x) for x in plug_list])
-        elif self._plug_attr_type(plug) in self.__attr_data_map.keys():
-            return_value = self.__attr_data_map[self._plug_attr_type(plug)]["get"](plug)
-        if return_value is None:
-            return_value = cmds.getAttr(str(self))
-        # casting it
-        if self.type_ == "double3" and isinstance(return_value, tuple):
-            return_value = Vector(return_value)
-        elif self.type_ == "matrix" and return_value is not None:
-            return_value = Matrix(return_value)
 
-        return return_value
+        name = self._plug_name(plug)
+        if plug.isCompound:
+            values = tuple(self._get_value(plug.child(i)) for i in range(plug.numChildren()))
+            return Vector(values) if cmds.getAttr(name, type=True) == "double3" else values
+
+        mapping = self.__attr_data_map.get(self._plug_attr_type(plug))
+        if mapping:
+            return mapping["get"](plug)
+        value = cmds.getAttr(name)
+        if value is not None and cmds.getAttr(name, type=True) == "matrix":
+            return Matrix(value)
+        return value
 
     def __eq__(self, other):
         """Compare the underlying Maya plugs independently of their names."""

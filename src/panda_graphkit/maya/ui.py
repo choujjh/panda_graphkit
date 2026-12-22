@@ -388,6 +388,7 @@ class AttributeWidget(QtWidgets.QWidget):
             btn_layout = QtWidgets.QHBoxLayout()
             self.add_button = QtWidgets.QPushButton("+")
             self.delete_button = QtWidgets.QPushButton("-")
+            self.delete_button.setEnabled(bool(self.child_widgets))
 
             btn_layout.addWidget(self.add_button)
             btn_layout.addWidget(self.delete_button)
@@ -495,8 +496,11 @@ class AttributeWidget(QtWidgets.QWidget):
     def _delete_from_array(self):
         if not self._attr_is_array or self._children_layout is None:
             return
-        last_index = self.attribute.get_indicies()[-1]
-        self.attribute.remove_index(last_index)
+        indices = self.attribute.get_indicies()
+        if not indices:
+            self.delete_button.setEnabled(False)
+            return
+        self.attribute.remove_index(indices[-1])
 
         self._refresh_array_children()
 
@@ -510,6 +514,7 @@ class AttributeWidget(QtWidgets.QWidget):
             return
 
         indices = sorted(self.attribute.get_indicies())
+        self.delete_button.setEnabled(bool(indices))
         existing_widgets = {}
 
         # creating child existing dict
