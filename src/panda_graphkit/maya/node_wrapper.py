@@ -558,11 +558,19 @@ class Node(_AttributeAccessMixin):
         """Return whether the original Maya node is alive and valid."""
         return self._handle.isAlive() and self._handle.isValid()
 
+    def clear_attr_cache(self):
+        """Clear this wrapper's attribute lookups and top-level list.
+
+        Call after external attribute changes or undo/redo. Reacquire any
+        affected Attr objects through this node after clearing the cache.
+        """
+        self.__attr_cache.clear()
+        self.__full_attr_list = None
+
     def _require_valid(self):
         """Discard cached attributes and reject access to a deleted node."""
         if not self.exists:
-            self.__attr_cache.clear()
-            self.__full_attr_list = None
+            self.clear_attr_cache()
             raise ReferenceError("The wrapped Maya node has been deleted.")
 
     @property
@@ -744,8 +752,8 @@ class Node(_AttributeAccessMixin):
         """Create one attribute using AttrTypes and cmds.addAttr keyword options.
 
         name supplies longName; option keys are converted from snake case.
-        String type_ values currently enter the enum-label branch; use AttrTypes
-        for non-enum types. Returns None."""
+        type_ accepts an AttrTypes member, its exact name, or colon-separated
+        enum labels. Unknown type names raise ValueError. Returns None."""
         if "parent" in kwargs.keys():
             if isinstance(kwargs["parent"], Attr):
                 kwargs["parent"] = kwargs["parent"].attr_name
@@ -758,15 +766,18 @@ class Node(_AttributeAccessMixin):
         kwargs["longName"] = name
 
         if isinstance(type_, str):
-            if type_.find(":") >= 0:
+            if ":" in type_:
                 for enum_name in ["enumName", "enum_name"]:
                     if enum_name in kwargs.keys():
                         kwargs.pop(enum_name)
                 kwargs["enumName"] = type_
                 type_ = AttrTypes.enum
 
-            elif AttrTypes.hasattr(type_):
-                type_ = AttrTypes.getattr(type_)
+            else:
+                try:
+                    type_ = AttrTypes[type_]
+                except KeyError:
+                    raise ValueError(f"Unsupported attribute type: {type_!r}") from None
 
         kwargs.update(type_.value)
 
@@ -775,10 +786,12 @@ class Node(_AttributeAccessMixin):
         for key in kwargs:
             new_kwargs[_snake_to_camel(key)] = kwargs[key]
         cmds.addAttr(str(self), **new_kwargs)
+        self.clear_attr_cache()
 
     def delete_attr(self, attr):
         """Delete the attribute identified by attr using cmds.deleteAttr(at=attr)."""
         cmds.deleteAttr(str(self), at=attr)
+        self.clear_attr_cache()
 
     def get_connection_list(self, as_src, as_dest):
         """Return (source Attr, destination Attr) connection pairs.
@@ -833,13 +846,13 @@ class Node(_AttributeAccessMixin):
     def delete_node(self, clean=True):
         """Delete this node with history, publication, and connection cleanup.
 
-        DAG descendants are included. Missing nodes are ignored. clean=True is
-        the default; clean=False deletes first but currently still continues
-        into the cleanup code."""
+        DAG descendants are included. Missing nodes are ignored. Pass clean=False
+        to delete the node directly and skip wrapper cleanup."""
         if not self.exists:
             return
         if not clean:
             cmds.delete(str(self))
+            return
 
         # delete history
         cmds.delete(str(self), constructionHistory=True)
@@ -883,10 +896,13 @@ class Node(_AttributeAccessMixin):
     def get_top_level_attribute_list(self, re_cache=False):
         """Return cached top-level Attr wrappers, excluding child attributes.
 
-        Pass re_cache=True to rebuild from the dependency node."""
+        Pass re_cache=True to clear both caches and rebuild from the dependency node."""
 
         self._require_valid()
-        if self.__full_attr_list is None or re_cache:
+        if re_cache:
+            self.clear_attr_cache()
+
+        if self.__full_attr_list is None:
             attr_count = self._dep_node.attributeCount()
             attributes = [self._dep_node.attribute(x) for x in range(attr_count)]
             self.__full_attr_list = [
@@ -1481,8 +1497,8 @@ class Attr(_AttributeAccessMixin):
         """Disconnect incoming links by default and register undo/redo.
 
         as_src=True also removes outgoing links; as_dest=False keeps incoming
-        links. children=True attempts child disconnection, but currently calls
-        an undefined child get_connection_list() method."""
+        links. children=True also disconnects immediate compound children
+        or existing array elements using the same direction flags."""
 
         def redo(connection_pairs):
             dgMod = om2.MDGModifier()
@@ -1497,20 +1513,15 @@ class Attr(_AttributeAccessMixin):
             dgMod.doIt()
 
         connection_pairs = []
-        if children and self.has_children():
-            for child_attr in self:
-                if as_src:
-                    for attr in child_attr.get_connection_list(True, False):
-                        connection_pairs.append((child_attr.plug, attr.plug))
-                if as_dest:
-                    for attr in child_attr.get_connection_list(False, True):
-                        connection_pairs.append((attr.plug, child_attr.plug))
-        if as_src:
-            for attr in self.get_connections(True, False):
-                connection_pairs.append((self.plug, attr.plug))
-        if as_dest:
-            for attr in self.get_connections(False, True):
-                connection_pairs.append((attr.plug, self.plug))
+        targets = list(self) if children and self.has_children() else []
+        targets.append(self)
+        for target in targets:
+            if as_src:
+                for dest in target.get_connections(True, False):
+                    connection_pairs.append((target.plug, dest.plug))
+            if as_dest:
+                for src in target.get_connections(False, True):
+                    connection_pairs.append((src.plug, target.plug))
 
         if connection_pairs == []:
             cmds.warning(f"nothing to disconnect from {str(self.plug)}")
@@ -1817,8 +1828,8 @@ class Attr(_AttributeAccessMixin):
         """Remove rem_index, shifting later element data down when shift_down=True.
 
         The default is True; data and connections move into preceding existing
-        index slots. Raise IndexError for an absent index. With shift_down=False,
-        the current implementation leaves the last existing index untouched."""
+        index slots. With shift_down=False, remove only the requested element
+        and preserve all other indices. Raise IndexError for an absent index."""
 
         def __reconnect_attr(src_attr: Attr, dest_attr: Attr):
             """Copy a leaf value or source connection and redirect outgoing connections."""
@@ -1834,6 +1845,10 @@ class Attr(_AttributeAccessMixin):
         if rem_index not in attr_indicies:
             raise IndexError(f"Index not found in {self}")
 
+        if not shift_down:
+            cmds.removeMultiInstance(str(self[rem_index]), b=True)
+            return
+
         list_find_index = attr_indicies.index(rem_index)
 
         for list_index, attr_index in enumerate(attr_indicies[list_find_index:-1]):
@@ -1843,8 +1858,6 @@ class Attr(_AttributeAccessMixin):
             )
 
             cmds.removeMultiInstance(str(curr_attr), b=True)
-            if not shift_down:
-                return
             curr_attr = self.__getitem__(attr_index)
 
             if next_attr.has_children():
@@ -1856,8 +1869,7 @@ class Attr(_AttributeAccessMixin):
             else:
                 __reconnect_attr(src_attr=next_attr, dest_attr=curr_attr)
 
-        if shift_down:
-            cmds.removeMultiInstance(str(self.__getitem__(attr_indicies[-1])), b=True)
+        cmds.removeMultiInstance(str(self[attr_indicies[-1]]), b=True)
 
     def next_index(self):
         """Return zero for an empty array, otherwise the highest existing index plus one."""

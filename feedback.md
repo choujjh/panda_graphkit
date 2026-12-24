@@ -79,20 +79,26 @@ Resolved. `connect()`, `disconnect()`, `_set_value()`, and `freeze_transforms()`
 
 Maya 2024 standalone checks passed for partial unlock failures, exceptions during operations, and all four container lock combinations.
 
-### P2 — Attribute caches lack invalidation for attribute changes
+### P2 — Attribute cache invalidation (partially resolved)
 
-- Locations: `add_attr():688`, `delete_attr():724`, and `_get_cached_attr():981`.
-- Adding or deleting attributes does not invalidate the top-level attribute list or cached wrappers. Node validity guards cover deletion of the whole node, not removal and recreation of one attribute.
-- Centralize cache ownership and define handling for wrapper-driven edits, external edits, and undo/redo.
+- ~~Adding or deleting attributes leaves cached wrappers and the top-level list stale.~~ Successful `Node.add_attr()` and `Node.delete_attr()` calls now clear both caches on that instance.
+- ~~A forced refresh can retain deleted attribute paths.~~ `get_top_level_attribute_list(re_cache=True)` clears both caches before rebuilding. It shares `Node.clear_attr_cache()` with the edit methods and the deleted-node guard.
 
-### P2 — Broken public-method branches
+**Remaining limitations**
+
+- Separate `Node` wrappers for the same Maya object have independent caches. Clear each other affected wrapper manually.
+- After external attribute edits or structural undo/redo, call `node.clear_attr_cache()` before the next lookup.
+- Clearing a cache does not update previously returned `Attr` references. Reacquire affected attributes after deletion or recreation.
+- `Attr.remove_index()` does not explicitly invalidate cached array elements. Clear the node cache and reacquire affected elements after removal or shifting.
+
+### ~~P2 — Broken public-method branches~~
 
 | Method | Problem | Suggested correction |
 | --- | --- | --- |
-| `delete_node():778` | `clean=False` deletes the node and continues accessing it. | Return immediately after deletion. |
-| `disconnect():1449` | `children=True` calls nonexistent `Attr.get_connection_list()`. | Use the supported connection-query interface. |
-| `remove_index():1767` | Removing the last or only element with `shift_down=False` does nothing. | Handle direct removal independently of the shifting loop. |
-| `add_attr():688` | Non-enum strings call nonexistent `AttrTypes.hasattr()` and `AttrTypes.getattr()`. | Use explicit enum lookup and validate unsupported strings. |
+| ~~`delete_node():833`~~ | ~~`clean=False` deletes the node and continues accessing it.~~ | Fixed by returning immediately after deletion. |
+| ~~`disconnect():1481`~~ | ~~`children=True` calls nonexistent `Attr.get_connection_list()`.~~ | Fixed by using `Attr.get_connections()` for both parent and children. |
+| ~~`remove_index():1819`~~ | ~~Removing the last or only element with `shift_down=False` does nothing.~~ | Fixed by removing the requested element before the shifting loop. |
+| ~~`add_attr():743`~~ | ~~Non-enum strings call nonexistent `AttrTypes.hasattr()` and `AttrTypes.getattr()`.~~ | Fixed by looking up enum members by name and raising `ValueError` for unknown names. |
 
 ### Architecture improvements
 
